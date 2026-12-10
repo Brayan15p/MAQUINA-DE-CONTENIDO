@@ -19,7 +19,9 @@ error cuesta reputación (publicar algo no aprobado, publicar dos veces, gastar 
 | Adaptador **dry-run** por defecto (sin red) | — | ✅ |
 | CIR + grafo de activos con caché por contenido y linaje | I03 | ✅ probado, render real con ffmpeg |
 | Ledger de evidencia y derechos, puerta de publicación | I04 | ✅ probado |
-| Media QC, adaptadores reales | I08, I02… | ⏳ pendiente |
+| QC de medios como puerta de publicación | I08 | ✅ probado con muestra de defectos |
+| CI en cada PR | I12 | ✅ GitHub Actions |
+| Adaptadores reales, end-to-end, benchmarks | I02, I10, I13… | ⏳ pendiente |
 
 Nada publica en redes reales. No hay adaptador real implementado.
 
@@ -57,6 +59,7 @@ src/lib/               pool, transacciones, migrador, hash canónico
 src/control-plane/     intents, aprobaciones, dispatcher, presupuesto, kill switch
 src/production/        CIR, grafo de activos, motor incremental, renderer ffmpeg
 scripts/               demos ejecutables
+src/quality/           QC de medios: formato, señal, área segura, contraste, subtítulos
 src/provenance/        evidencia, afirmaciones, derechos y puerta de publicación
 src/distribution/      contrato de adaptadores de plataforma + DryRunAdapter
 test/                  pruebas contra Postgres real, incl. concurrencia y fallos

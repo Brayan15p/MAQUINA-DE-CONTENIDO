@@ -71,7 +71,10 @@ test("tampered outbox payload is blocked at dispatch", async () => {
 test("expired window cancels instead of publishing late", async () => {
   const adapter = new ScriptedAdapter();
   const id = await ready(spec({ windowStart: new Date(Date.now() - 7200_000), windowEnd: new Date(Date.now() + 300) }));
-  await new Promise((r) => setTimeout(r, 400)); // the approved window closes while queued
+  // The approved window closes while queued. Wait on the database clock: that is the clock the dispatcher uses.
+  const end = (await getIntent(db, id)).window_end.getTime();
+  const dbNow = async () => (await db.query<{ t: Date }>("SELECT clock_timestamp() AS t")).rows[0]!.t.getTime();
+  while ((await dbNow()) <= end) await new Promise((r) => setTimeout(r, 100));
   const o = await dispatcher(adapter).dispatchOne();
   assert.equal(o.status, "blocked");
   assert.match((o as { reason: string }).reason, /window expired/);
