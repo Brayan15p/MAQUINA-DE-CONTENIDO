@@ -17,13 +17,14 @@ error cuesta reputación (publicar algo no aprobado, publicar dos veces, gastar 
 | Kill switch global y por cuenta | — | ✅ probado |
 | Ledger de eventos append-only | — | ✅ probado |
 | Adaptador **dry-run** por defecto (sin red) | — | ✅ |
-| CIR, DAG de activos, media QC, adaptadores reales | I03, I08, I02… | ⏳ pendiente |
+| CIR + grafo de activos con caché por contenido y linaje | I03 | ✅ probado, render real con ffmpeg |
+| Ledger de evidencia/derechos, media QC, adaptadores reales | I04, I08, I02… | ⏳ pendiente |
 
 Nada publica en redes reales. No hay adaptador real implementado.
 
 ## Ejecutar
 
-Requiere Node ≥ 22 y PostgreSQL ≥ 14.
+Requiere Node ≥ 22, PostgreSQL ≥ 14 y ffmpeg ≥ 6 (con libass y libfreetype).
 
 ```bash
 npm install
@@ -37,6 +38,13 @@ createdb content_os_test
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/content_os_test npm test
 ```
 
+Demo de producción (sin base de datos ni red): una grabación sintética → video 16:9 y 9:16,
+y luego una edición que solo vuelve a renderizar lo que cambió.
+
+```bash
+npx tsx scripts/demo-render.ts demo-output
+```
+
 La suite borra y recrea el esquema `public`, por eso se niega a correr contra una base
 cuyo nombre no termine en `_test`.
 
@@ -46,6 +54,8 @@ cuyo nombre no termine en `_test`.
 migrations/            SQL versionado (esquema e invariantes en la base)
 src/lib/               pool, transacciones, migrador, hash canónico
 src/control-plane/     intents, aprobaciones, dispatcher, presupuesto, kill switch
+src/production/        CIR, grafo de activos, motor incremental, renderer ffmpeg
+scripts/               demos ejecutables
 src/distribution/      contrato de adaptadores de plataforma + DryRunAdapter
 test/                  pruebas contra Postgres real, incl. concurrencia y fallos
 docs/adr/              decisiones de arquitectura
