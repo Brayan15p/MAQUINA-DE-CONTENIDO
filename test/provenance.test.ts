@@ -62,6 +62,8 @@ async function readyIntent(media: string[], content: { contentId: string; versio
   return intent.id;
 }
 
+const dbNow = async (): Promise<Date> => (await db.query<{ now: Date }>("SELECT clock_timestamp() AS now")).rows[0]!.now;
+
 const dispatcher = (adapter: ScriptedAdapter) => new Dispatcher(db, adapter, { workerId: "w", backoffBaseMs: 0, guards: [provenanceGuard] });
 
 test("factual claims require live evidence with a locator; opinions do not", async () => {
@@ -84,13 +86,14 @@ test("rights are default-deny and respect window, platform, commercial use and r
   assert.equal((await checkRights(db, k, { ...use, platform: "youtube", commercial: false })).ok, true);
   const g = await grantRights(db, { subjectKey: k, holder: "agency", license: "paid", commercial: true, validFrom: new Date(Date.now() - DAY) });
   assert.equal((await checkRights(db, k, use)).ok, true);
-  const before = new Date();
+  // Revocation times come from the database clock, so instants compared with them must too.
+  const before = await dbNow();
   await revokeRights(db, g, "contract cancelled", "andres");
   assert.equal((await checkRights(db, k, { ...use, at: before })).ok, true, "rights are evaluated at an instant: still valid before revocation");
-  assert.equal((await checkRights(db, k, { ...use, at: new Date() })).problem, "platform_not_covered", "the youtube-only grant is what remains");
+  assert.equal((await checkRights(db, k, { ...use, at: await dbNow() })).problem, "platform_not_covered", "the youtube-only grant is what remains");
   const solo = h(`solo-${Math.random()}`);
   await revokeRights(db, await grantRights(db, { subjectKey: solo, holder: "x", license: "paid", commercial: true, validFrom: new Date(Date.now() - DAY) }), "cancelled", "andres");
-  assert.equal((await checkRights(db, solo, { ...use, at: new Date() })).problem, "revoked");
+  assert.equal((await checkRights(db, solo, { ...use, at: await dbNow() })).problem, "revoked");
 });
 
 test("grant terms are immutable and a revocation is final", async () => {
@@ -178,9 +181,10 @@ test("revoking a right withdraws unsent intents and flags published ones for tak
 test("an expired right blocks without anyone revoking it", async () => {
   const adapter = new ScriptedAdapter();
   const img = h(`stock-${Math.random()}`);
-  await grantRights(db, { subjectKey: img, holder: "stock agency", license: "editorial", commercial: true, validFrom: new Date(Date.now() - DAY), validUntil: new Date(Date.now() + 400) });
+  const t0 = await dbNow();
+  await grantRights(db, { subjectKey: img, holder: "stock agency", license: "editorial", commercial: true, validFrom: new Date(t0.getTime() - DAY), validUntil: new Date(t0.getTime() + 400) });
   await readyIntent([img], await contentWithClaims());
-  await new Promise((r) => setTimeout(r, 500));
+  while ((await dbNow()).getTime() <= t0.getTime() + 400) await new Promise((r) => setTimeout(r, 100));
   const o = await dispatcher(adapter).dispatchOne();
   assert.equal(o.status, "blocked");
   assert.match((o as { reason: string }).reason, /rights expired/);
