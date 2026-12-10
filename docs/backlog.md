@@ -6,8 +6,8 @@ Fuente: addendum V4 del 2026-12-09. ✅ hecho y probado · 🟡 parcial · ⏳ p
 |---|---|---|
 | I01 | Línea base: 5 sesiones manuales con registro de tiempo y costo | ⏳ requiere al creador |
 | I02 | Registro de capacidades por cuenta (scopes, formatos, cuotas, tokens) | ⏳ |
-| I03 | CIR + DAG de activos con caché por hash | ⏳ **siguiente** |
-| I04 | Ledger de evidencia y derechos | ⏳ |
+| I03 | CIR + DAG de activos con caché por hash | ✅ re-render sin cambios = 0; un cambio invalida solo descendientes; ffmpeg real |
+| I04 | Ledger de evidencia y derechos | ⏳ **siguiente** (el linaje de I03 ya responde el impacto) |
 | I05 | Outbox Postgres + intención estable | ✅ |
 | I06 | Presupuesto y scheduler | 🟡 reservas atómicas listas; faltan prioridades, deadlines y colas justas |
 | I07 | Inyección de fallos | 🟡 crash de worker, 429/5xx, timeout tras aceptar, excepción; faltan revocación de token, evento duplicado, archivo corrupto |
