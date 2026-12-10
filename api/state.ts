@@ -2,7 +2,17 @@
  * Read-only operator snapshot. Self-contained (only `pg`) so it runs as a Vercel function
  * and in the local console server alike. It only SELECTs; connect it with a read-only role.
  */
+import { timingSafeEqual, createHash } from "node:crypto";
 import pg from "pg";
+
+/** Fail closed: without CONSOLE_ACCESS_KEY nobody gets data, unless explicitly opened for local use. */
+export function authorized(header: string | undefined): boolean {
+  const key = process.env.CONSOLE_ACCESS_KEY;
+  if (!key) return process.env.CONSOLE_ALLOW_OPEN === "1";
+  const given = (header ?? "").replace(/^Bearer\s+/i, "");
+  const h = (v: string) => createHash("sha256").update(v).digest();
+  return timingSafeEqual(h(given), h(key));
+}
 
 export async function snapshot(db: pg.Pool) {
   const q = async <T extends pg.QueryResultRow>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
@@ -24,6 +34,8 @@ export async function snapshot(db: pg.Pool) {
          FROM events WHERE type LIKE 'pipeline.%' GROUP BY 1 ORDER BY 2 DESC LIMIT 20`),
     q(`SELECT i.id, i.account_id, a.platform, i.content_id, i.status, i.external_id, i.updated_at,
               i.payload->>'text' AS text, o.last_error,
+              (SELECT url FROM artifact_objects ao
+                WHERE ao.artifact_key = replace(i.payload->'media'->>0, 'sha256:', '') ORDER BY stored_at LIMIT 1) AS video_url,
               (SELECT array_agg(DISTINCT e.type) FROM events e WHERE e.intent_id = i.id AND e.type LIKE 'provenance.%') AS flags
          FROM publication_intents i JOIN accounts a ON a.id = i.account_id
          LEFT JOIN LATERAL (SELECT last_error FROM outbox WHERE intent_id = i.id ORDER BY id DESC LIMIT 1) o ON true
@@ -36,9 +48,15 @@ export async function snapshot(db: pg.Pool) {
 }
 
 let pool: pg.Pool | undefined;
-export default async function handler(_req: unknown, res: { setHeader(k: string, v: string): void; statusCode: number; end(b: string): void }) {
+export default async function handler(req: { headers: Record<string, string | string[] | undefined> }, res: { setHeader(k: string, v: string): void; statusCode: number; end(b: string): void }) {
   res.setHeader("content-type", "application/json; charset=utf-8");
   res.setHeader("cache-control", "no-store");
+  const auth = req.headers.authorization;
+  if (!authorized(Array.isArray(auth) ? auth[0] : auth)) {
+    res.statusCode = 401;
+    res.end(JSON.stringify({ error: "access key required" }));
+    return;
+  }
   try {
     pool ??= new pg.Pool({ connectionString: process.env.CONSOLE_DATABASE_URL, max: 2});
     res.statusCode = 200;

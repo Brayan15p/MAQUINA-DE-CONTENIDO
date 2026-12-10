@@ -41,6 +41,11 @@
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
   @media (max-width: 960px) { .grid2 { grid-template-columns: 1fr; } header { flex-wrap: wrap; } }
   .empty { padding: 22px 16px; color: var(--muted); }
+  video { width: 132px; border-radius: 8px; border: 1px solid var(--line); background: #000; display: block; }
+  .login { max-width: 380px; margin: 12vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 26px; display: grid; gap: 12px; }
+  .login input { background: #0b0f17; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 10px 12px; font: inherit; }
+  .login button, header button { background: #312e81; color: #e0e7ff; border: 0; border-radius: 8px; padding: 9px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  header button { background: transparent; border: 1px solid var(--line); color: var(--muted); padding: 4px 10px; font-size: 12px; }
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #1e293b; color: var(--muted); margin-right: 4px; }
 </style>
 </head>
@@ -53,8 +58,16 @@
   <div class="spacer"></div>
   <span id="mode" class="pill info">Modo dry-run: ninguna red real</span>
   <span id="kill" class="pill muted">Kill switch…</span>
+  <button id="logout" hidden>Salir</button>
 </header>
-<main>
+<form id="login" class="login" hidden>
+  <h2 style="margin:0;font-size:16px">Acceso a la consola</h2>
+  <div class="muted">Introduce la clave de acceso del equipo. Se guarda solo en este navegador.</div>
+  <input id="key" type="password" autocomplete="current-password" placeholder="Clave de acceso" required>
+  <button type="submit">Entrar</button>
+  <div id="loginError" class="bad" hidden>Clave incorrecta.</div>
+</form>
+<main id="app">
   <div id="error" class="banner" hidden></div>
   <div class="kpis" id="kpis"></div>
 
@@ -120,11 +133,12 @@ function render(d) {
       const s = r.stages[k]; const cls = !s ? "none" : s.ok ? "ok" : "bad";
       return `<span class="stage ${cls}">${!s ? "·" : s.ok ? "✓" : "✕"} ${label}</span>`; }).join("")}</div></td><td class="muted">${ago(r.last_at)}</td></tr>`));
 
-  document.getElementById("posts").innerHTML = table(["Cuenta", "Contenido", "Estado", "Detalle"], d.posts.map((p) => {
+  document.getElementById("posts").innerHTML = table(["Video", "Cuenta", "Contenido", "Estado", "Detalle"], d.posts.map((p) => {
     const [label, cls] = p.status === "draft" && p.last_error ? ["Bloqueado", "bad"] : STATUS[p.status] ?? [p.status, "muted"];
     const flags = (p.flags ?? []).map((f) => `<span class="tag">${esc(f.replace("provenance.", ""))}</span>`).join("");
     const detail = p.status === "confirmed" ? `<code>${esc(p.external_id)}</code>` : p.last_error ? `<div class="reason">${esc(p.last_error)}</div>` : "";
-    return `<tr><td>${esc(p.account_id)} <span class="muted">· ${esc(p.platform)}</span></td><td><code>${esc(p.content_id)}</code></td>
+    const video = p.video_url ? `<video src="${esc(p.video_url)}" controls preload="metadata" playsinline></video>` : '<span class="muted">—</span>';
+    return `<tr><td>${video}</td><td>${esc(p.account_id)} <span class="muted">· ${esc(p.platform)}</span></td><td><code>${esc(p.content_id)}</code></td>
       <td><span class="pill ${cls}">${label}</span></td><td>${flags}${detail}<div class="muted">${ago(p.updated_at)}</div></td></tr>`; }));
 
   document.getElementById("qc").innerHTML = table(["Composición", "Resultado", "Hallazgos"], d.qc.map((q) => {
@@ -137,11 +151,24 @@ function render(d) {
     `<tr><td><code>${esc(e.type)}</code>${e.data?.contentId ? ` <span class="muted">${esc(e.data.contentId)}</span>` : ""}${e.data?.reason ? `<div class="reason">${esc(e.data.reason)}</div>` : ""}</td><td class="muted">${ago(e.at)}</td></tr>`));
 }
 
+const KEY = "content-os-console-key";
+const show = (loggedIn) => {
+  document.getElementById("login").hidden = loggedIn;
+  document.getElementById("app").hidden = !loggedIn;
+  document.getElementById("logout").hidden = !loggedIn;
+};
 async function load() {
+  const key = localStorage.getItem(KEY);
   const err = document.getElementById("error");
   try {
-    const r = await fetch("/api/state", { cache: "no-store" });
+    const r = await fetch("/api/state", { cache: "no-store", headers: key ? { authorization: `Bearer ${key}` } : {} });
+    if (r.status === 401) {
+      if (key) document.getElementById("loginError").hidden = false;
+      localStorage.removeItem(KEY);
+      return show(false);
+    }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText);
+    show(true);
     render(await r.json());
     err.hidden = true;
   } catch (e) {
@@ -149,8 +176,14 @@ async function load() {
     err.textContent = `No se pudo leer el estado: ${e.message}. Se reintenta en 15 s.`;
   }
 }
+document.getElementById("login").addEventListener("submit", (e) => {
+  e.preventDefault();
+  localStorage.setItem(KEY, document.getElementById("key").value);
+  load();
+});
+document.getElementById("logout").addEventListener("click", () => { localStorage.removeItem(KEY); show(false); });
 load();
-setInterval(load, 15000);
+setInterval(() => { if (!document.getElementById("app").hidden) load(); }, 15000);
 </script>
 </body>
 </html>

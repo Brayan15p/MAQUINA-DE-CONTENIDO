@@ -35,9 +35,19 @@ export interface EpisodeInput {
 }
 
 export interface StageResult { stage: string; ok: boolean; detail: Record<string, unknown> }
-export interface EpisodeReport { contentId: string; stages: StageResult[]; outcomes: Record<string, DispatchOutcome & { finalStatus: string }> }
+export interface Composition { key: string; path: string; passed: boolean }
+export interface EpisodeReport {
+  contentId: string;
+  stages: StageResult[];
+  compositions: Record<string, Composition>;
+  outcomes: Record<string, DispatchOutcome & { finalStatus: string }>;
+}
+export interface EpisodeHooks {
+  /** Runs after QC and before anything is queued, e.g. to persist the media durably. */
+  afterQc?: (compositions: Record<string, Composition>) => Promise<void>;
+}
 
-export async function runEpisode(db: Db, adapter: PlatformAdapter, input: EpisodeInput): Promise<EpisodeReport> {
+export async function runEpisode(db: Db, adapter: PlatformAdapter, input: EpisodeInput, hooks: EpisodeHooks = {}): Promise<EpisodeReport> {
   const { cir } = input;
   const stages: StageResult[] = [];
   const log = async (stage: string, ok: boolean, detail: Record<string, unknown>) => {
@@ -59,10 +69,14 @@ export async function runEpisode(db: Db, adapter: PlatformAdapter, input: Episod
 
   // 2. Media QC on every composition; results are stored and enforced at dispatch.
   const qc = await qcRun(cir, plan, run, (k) => engine.blobPath(k));
+  const compositions: Record<string, Composition> = {};
   for (const [id, { key, report }] of Object.entries(qc)) {
+    compositions[id] = { key, path: engine.blobPath(key), passed: report.passed };
     await storeQc(db, key, report);
     await log("qc", report.passed, { composition: id, key, findings: report.findings.map((f) => `${f.severity}:${f.check}`) });
   }
+
+  if (hooks.afterQc) await hooks.afterQc(compositions);
 
   // 3. Provenance: claims for this version and rights over the recording.
   // Idempotent: a re-run of the same version neither duplicates claims nor stacks grants.
@@ -105,5 +119,5 @@ export async function runEpisode(db: Db, adapter: PlatformAdapter, input: Episod
   const final: Record<string, string> = {};
   for (const [a, id] of Object.entries(ids)) final[a] = (await getIntent(db, id)).status;
   await log("dispatch", Object.values(final).every((st) => st === "confirmed"), final);
-  return { contentId: cir.contentId, stages, outcomes };
+  return { contentId: cir.contentId, stages, compositions, outcomes };
 }
