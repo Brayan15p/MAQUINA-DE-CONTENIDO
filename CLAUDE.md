@@ -10,6 +10,8 @@
   Añadir uno real exige autorización explícita del usuario por cuenta.
 - Ningún cambio puede debilitar las invariantes de `docs/adr/0002-publication-intent.md`.
   Si una prueba de `test/dispatcher.test.ts` falla, se arregla el código, no la prueba.
+- Todo `Dispatcher` de producción lleva `guards: [provenanceGuard]`. Sin derechos vigentes o
+  con afirmaciones factuales sin respaldo no se publica (ADR 0004).
 - No reintentar automáticamente un resultado ambiguo. Ante la duda: `unknown` + reconciliar.
 - Invariantes de seguridad en la base (constraints/triggers) además del código.
 - No editar migraciones ya aplicadas; crear una nueva `migrations/NNN_*.sql`.

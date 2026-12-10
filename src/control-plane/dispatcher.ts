@@ -11,7 +11,15 @@ export interface DispatcherOptions {
   backoffBaseMs?: number;
   /** Injected for tests: called between commit of "submitting" and the platform call. */
   beforeSend?: () => Promise<void>;
+  /**
+   * Extra release conditions checked inside the claim transaction, after approval and
+   * before anything is sent (e.g. provenanceGuard). A non-null reason blocks the intent
+   * and returns it to draft, so it needs a fresh approval once fixed.
+   */
+  guards?: DispatchGuard[];
 }
+
+export type DispatchGuard = (tx: Tx, intent: Intent) => Promise<string | null>;
 
 export type DispatchOutcome =
   | { status: "idle" }
@@ -139,6 +147,10 @@ export class Dispatcher {
     if (intent.status !== "queued") return block(`intent is ${intent.status}`, "cancelled", intent.status);
     if (intent.payload_hash !== row.payload_hash || !(await hasValidApproval(tx, intent.id, intent.payload_hash))) {
       return block("approval does not match payload", "dead", "draft");
+    }
+    for (const guard of this.opts.guards ?? []) {
+      const reason = await guard(tx, intent);
+      if (reason) return block(reason, "cancelled", "draft");
     }
     const now = (await tx.query<{ now: Date }>("SELECT now()")).rows[0]!.now;
     if (now >= intent.window_end) return block("publication window expired", "cancelled", "failed");
