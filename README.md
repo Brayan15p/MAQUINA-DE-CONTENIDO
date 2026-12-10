@@ -1,0 +1,65 @@
+# Content OS (Máquina de Contenido)
+
+Sistema operado por software para investigar, crear, verificar, distribuir y aprender
+con contenido, sin perder la voz humana del creador. Arquitectura de referencia:
+**Content OS V4** (`docs/backlog.md`).
+
+## Estado actual
+
+Primera pieza construida: **el plano de control de publicación**, la parte donde un
+error cuesta reputación (publicar algo no aprobado, publicar dos veces, gastar sin límite).
+
+| Capacidad | Backlog | Estado |
+|---|---|---|
+| Intención de publicación estable + huella de aprobación | I05 | ✅ probado en Postgres |
+| Outbox transaccional, leases con fencing, reconciliación | I05 / I07 | ✅ probado |
+| Reservas de presupuesto atómicas | I06 | ✅ probado (sin scheduler/colas justas aún) |
+| Kill switch global y por cuenta | — | ✅ probado |
+| Ledger de eventos append-only | — | ✅ probado |
+| Adaptador **dry-run** por defecto (sin red) | — | ✅ |
+| CIR, DAG de activos, media QC, adaptadores reales | I03, I08, I02… | ⏳ pendiente |
+
+Nada publica en redes reales. No hay adaptador real implementado.
+
+## Ejecutar
+
+Requiere Node ≥ 22 y PostgreSQL ≥ 14.
+
+```bash
+npm install
+```
+
+```bash
+createdb content_os_test
+```
+
+```bash
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/content_os_test npm test
+```
+
+La suite borra y recrea el esquema `public`, por eso se niega a correr contra una base
+cuyo nombre no termine en `_test`.
+
+## Estructura
+
+```
+migrations/            SQL versionado (esquema e invariantes en la base)
+src/lib/               pool, transacciones, migrador, hash canónico
+src/control-plane/     intents, aprobaciones, dispatcher, presupuesto, kill switch
+src/distribution/      contrato de adaptadores de plataforma + DryRunAdapter
+test/                  pruebas contra Postgres real, incl. concurrencia y fallos
+docs/adr/              decisiones de arquitectura
+```
+
+## Flujo de una publicación
+
+```
+upsertIntent ─► approve(hash visto) ─► enqueue ─► Dispatcher
+   (draft)        (approved)          (queued)      │ re-verifica kill switch, hash, aprobación, ventana
+                                                    ▼
+                                              submitting (commit ANTES de llamar a la red)
+                    ┌───────────────┬───────────────┼────────────────┐
+                confirmed      retryable        permanent        ambiguous / crash
+                               (backoff,         failed           unknown → reconcile
+                                finito)                            → operador decide
+```
