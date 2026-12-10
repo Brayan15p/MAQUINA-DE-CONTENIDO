@@ -87,7 +87,10 @@ test("rights are default-deny and respect window, platform, commercial use and r
   const g = await grantRights(db, { subjectKey: k, holder: "agency", license: "paid", commercial: true, validFrom: new Date(Date.now() - DAY) });
   assert.equal((await checkRights(db, k, use)).ok, true);
   // Revocation times come from the database clock, so instants compared with them must too.
+  // JS Dates keep milliseconds, Postgres microseconds: let the clock pass the instant's millisecond
+  // so the truncated revoked_at cannot equal it.
   const before = await dbNow();
+  while ((await dbNow()).getTime() <= before.getTime() + 1) await new Promise((r) => setTimeout(r, 1));
   await revokeRights(db, g, "contract cancelled", "andres");
   assert.equal((await checkRights(db, k, { ...use, at: before })).ok, true, "rights are evaluated at an instant: still valid before revocation");
   assert.equal((await checkRights(db, k, { ...use, at: await dbNow() })).problem, "platform_not_covered", "the youtube-only grant is what remains");
