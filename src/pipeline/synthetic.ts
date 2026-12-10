@@ -31,32 +31,52 @@ export function syntheticEpisode(
     designTokens: { version: "dt-1", values: { background: "0x0f172a", foreground: "0xf8fafc", captionSize: 40 } },
     scenes: [
       { id: "intro", type: "title_card", text: o.title ?? "¿Qué agente gana?", durationSeconds: 2, template: { id: "title", version: "1" }, evidenceIds: [] },
-      { id: "hook", type: "talking_head", sourceId: "REC-001", start: 1, end: 4, template: { id: "th", version: "1" }, captions: true, evidenceIds: ["EXP-001"] },
-      { id: "result", type: "talking_head", sourceId: "REC-001", start: 6, end: 9, template: { id: "th", version: "1" }, captions: true, evidenceIds: ["EXP-001"] },
+      { id: "hook", type: "talking_head", sourceId: "REC-001", start: 0.5, end: 3.5, template: { id: "th", version: "1" }, captions: true, evidenceIds: [] },
+      { id: "method", type: "talking_head", sourceId: "REC-001", start: 3.5, end: 6.5, template: { id: "th", version: "1" }, captions: true, evidenceIds: ["EXP-001"] },
+      { id: "result", type: "talking_head", sourceId: "REC-001", start: 6.5, end: 9.5, template: { id: "th", version: "1" }, captions: true, evidenceIds: ["EXP-001"] },
     ],
     renderProfiles: [
-      { id: "landscape", width: 640, height: 360, fps: 25 },
-      { id: "vertical", width: 360, height: 640, fps: 25 },
+      // The full episode, for a feed that takes landscape video.
+      { id: "landscape", width: 640, height: 360, fps: 25, role: "post" },
+      // Three short vertical clips, one idea each.
+      { id: "clip-hook", width: 360, height: 640, fps: 25, role: "clip", sceneIds: ["hook"] },
+      { id: "clip-method", width: 360, height: 640, fps: 25, role: "clip", sceneIds: ["method"] },
+      { id: "clip-result", width: 360, height: 640, fps: 25, role: "clip", sceneIds: ["result"] },
     ],
+    carousels: [{
+      id: "summary", width: 432, height: 540, template: { id: "carousel", version: "1" },
+      slides: [
+        { id: "cover", title: o.title ?? "¿Qué agente gana?", body: "Tres agentes de IA, el mismo encargo.", frame: { sourceId: "REC-001", at: 2 }, evidenceIds: [] },
+        { id: "method", title: "Cómo lo medimos", body: "Mismo encargo, mismos datos y el mismo presupuesto para los tres agentes.", evidenceIds: ["EXP-001"] },
+        { id: "result", title: "B costó 40% menos que A", body: "Y su resultado fue comparable. El más barato no fue el peor.", evidenceIds: ["EXP-001"] },
+        { id: "take", title: "Nuestra lectura", body: "Opinión: para una pyme, B es la mejor opción hoy.", evidenceIds: [] },
+      ],
+    }],
     policyVersion: "v1",
   };
   return {
     cir, workDir, recordingPath: rec.path, approver: "andres",
     transcript: [
-      { start: 1.2, end: 3.6, text: "Probamos tres agentes de IA." },
-      { start: 6.2, end: 8.8, text: "El más barato no fue el peor." },
+      { start: 1.0, end: 3.2, text: "Probamos tres agentes de IA." },
+      { start: 4.0, end: 6.2, text: "Mismo encargo, mismos datos." },
+      { start: 7.0, end: 9.2, text: "El más barato no fue el peor." },
     ],
     claims: [
       { kind: "factual", text: `El agente B costó 40% menos que el A (${o.contentId})`, evidence: [{ evidenceId: "EXP-001", locator: "filas 2-31" }] },
       { kind: "opinion", text: `Para una pyme, B es la mejor opción (${o.contentId})`, evidence: [] },
     ],
     recordingRights: o.rights === false ? undefined : { holder: "self", license: "own-recording", commercial: true },
-    targets: { "acct-linkedin": "landscape", "acct-tiktok": "vertical" },
-    caption: "Probamos tres agentes de IA con el mismo encargo. Los números, en el video.",
+    deliverables: [
+      { accountId: "acct-linkedin", purpose: "organic", output: "composition:landscape", caption: "Probamos tres agentes de IA con el mismo encargo. Los números, en el video." },
+      { accountId: "acct-tiktok", purpose: "clip:hook", output: "composition:clip-hook", caption: "Tres agentes de IA, un mismo encargo. #IA" },
+      { accountId: "acct-tiktok", purpose: "clip:method", output: "composition:clip-method", caption: "Así los comparamos: mismos datos para todos. #IA" },
+      { accountId: "acct-tiktok", purpose: "clip:result", output: "composition:clip-result", caption: "El más barato no fue el peor. #IA" },
+      { accountId: "acct-instagram", purpose: "carousel", output: "carousel:summary", caption: "Tres agentes de IA, el mismo encargo: lo que encontramos, en 4 slides." },
+    ],
   };
 }
 
-export const SYNTHETIC_ACCOUNTS = [["acct-linkedin", "linkedin"], ["acct-tiktok", "tiktok"]] as const;
+export const SYNTHETIC_ACCOUNTS = [["acct-linkedin", "linkedin"], ["acct-tiktok", "tiktok"], ["acct-instagram", "instagram"]] as const;
 export const SYNTHETIC_EVIDENCE = {
   id: "EXP-001", kind: "experiment", title: "Benchmark de tres agentes (sintético)", sourceUri: "s3://evidence/exp-001.csv",
   sourceSha256: createHash("sha256").update("exp-001").digest("hex"), capturedAt: new Date("2026-12-01"), recordedBy: "andres",

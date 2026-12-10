@@ -39,6 +39,7 @@ export type SourceResolver = (node: DagNode) => Promise<string>;
 export interface RunReport {
   executed: string[];
   cached: string[];
+  /** Publishable artifacts by node id: compositions, carousels and their slides. */
   outputs: Record<string, Artifact>;
 }
 
@@ -127,7 +128,9 @@ export class ProductionEngine {
       report.executed.push(node.id);
     }
 
-    for (const node of plan.nodes) if (node.kind === "composition") report.outputs[node.id] = byId.get(node.id)!;
+    for (const node of plan.nodes) {
+      if (node.kind === "composition" || node.kind === "carousel" || node.kind === "slide") report.outputs[node.id] = byId.get(node.id)!;
+    }
     return report;
   }
 }

@@ -35,11 +35,18 @@ test("a job is rendered, stored durably before anything is queued, and published
   assert.equal(o.status, "done", JSON.stringify(o));
   if (o.status !== "done") return;
   assert.equal(o.jobId, id);
-  assert.deepEqual(Object.keys(o.stored).sort(), ["composition:landscape", "composition:vertical"]);
+  // 1 post + 3 clips (video) and 4 carousel slides (images), each stored once by content hash.
+  assert.equal(Object.keys(o.stored).length, 8);
   for (const url of Object.values(o.stored)) assert.ok(existsSync(fileURLToPath(url)), url);
-  const objects = await db.query("SELECT 1 FROM artifact_objects a JOIN artifacts x ON x.key = a.artifact_key WHERE x.kind = 'composition'");
-  assert.equal(objects.rowCount, 2);
-  assert.equal(adapter.sent.size, 2);
+  const objects = await db.query<{ kind: string; content_type: string; n: number }>(
+    `SELECT x.kind, a.content_type, count(*)::int AS n FROM artifact_objects a JOIN artifacts x ON x.key = a.artifact_key
+      GROUP BY 1, 2 ORDER BY 1`);
+  assert.deepEqual(objects.rows, [
+    { kind: "composition", content_type: "video/mp4", n: 4 },
+    { kind: "slide", content_type: "image/png", n: 4 },
+  ]);
+  for (const url of Object.values(o.stored)) assert.match(url, /\.(mp4|png)$/);
+  assert.equal(adapter.sent.size, 5);
   const job = await db.query("SELECT status, attempts FROM media_jobs WHERE id = $1", [id]);
   assert.deepEqual(job.rows[0], { status: "done", attempts: 1 });
   assert.equal((await worker.runOnce()).status, "idle", "nothing left to do");

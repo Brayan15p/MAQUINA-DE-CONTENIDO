@@ -61,7 +61,35 @@ export interface RenderProfile {
   fps: number;
   /** Ordered subset of scene ids; defaults to all scenes in order. */
   sceneIds?: string[];
+  /** "post": the full piece; "clip": a short excerpt for vertical feeds. Defaults to "post". */
+  role?: "post" | "clip";
+  /** Platform length limit checked by media QC (clips default to CLIP_LIMITS). */
+  maxDurationSeconds?: number;
 }
+
+/** Length window for a short vertical clip that every target feed accepts. */
+export const CLIP_LIMITS = { minSeconds: 3, maxSeconds: 60 } as const;
+
+/** One still image of a carousel. Text only, or a frame of a recording above the text. */
+export interface CarouselSlide {
+  id: string;
+  title: string;
+  body?: string;
+  /** A still taken from a recording source at `at` seconds, shown above the text. */
+  frame?: { sourceId: string; at: number };
+  evidenceIds: string[];
+}
+
+export interface Carousel {
+  id: string;
+  width: number;
+  height: number;
+  template: TemplateRef;
+  slides: CarouselSlide[];
+}
+
+/** Every carousel target accepts 2 to 10 images (LinkedIn documents and Instagram alike). */
+export const CAROUSEL_LIMITS = { minSlides: 2, maxSlides: 10, maxTitleChars: 70, maxBodyChars: 220 } as const;
 
 export interface DesignTokens {
   version: string;
@@ -80,6 +108,8 @@ export interface ContentIR {
   designTokens: DesignTokens;
   scenes: Scene[];
   renderProfiles: RenderProfile[];
+  /** Still-image carousels derived from the same content. Optional: older CIRs have none. */
+  carousels?: Carousel[];
   policyVersion: string;
 }
 
@@ -138,6 +168,29 @@ export function validateCir(cir: ContentIR): ContentIR {
     check(p.width > 0 && p.height > 0 && p.width % 2 === 0 && p.height % 2 === 0, `profile '${p.id}' needs even positive dimensions`);
     check(p.fps > 0 && p.fps <= 120, `profile '${p.id}' fps out of range`);
     for (const id of p.sceneIds ?? []) check(sceneIds.has(id), `profile '${p.id}' references unknown scene '${id}'`);
+    check(p.role === undefined || p.role === "post" || p.role === "clip", `profile '${p.id}' role must be post or clip`);
+    check(p.maxDurationSeconds === undefined || p.maxDurationSeconds > 0, `profile '${p.id}' maxDurationSeconds must be positive`);
+  }
+
+  const carouselIds = new Set<string>();
+  for (const c of cir.carousels ?? []) {
+    check(ID.test(c.id), `carousel '${c.id}' has an invalid id`);
+    check(!carouselIds.has(c.id) && !profileIds.has(c.id), `duplicate output id '${c.id}'`);
+    carouselIds.add(c.id);
+    check(c.width > 0 && c.height > 0 && c.width % 2 === 0 && c.height % 2 === 0, `carousel '${c.id}' needs even positive dimensions`);
+    check(c.slides.length >= CAROUSEL_LIMITS.minSlides && c.slides.length <= CAROUSEL_LIMITS.maxSlides,
+      `carousel '${c.id}' needs ${CAROUSEL_LIMITS.minSlides} to ${CAROUSEL_LIMITS.maxSlides} slides, has ${c.slides.length}`);
+    const slideIds = new Set<string>();
+    for (const s of c.slides) {
+      check(ID.test(s.id), `slide '${c.id}/${s.id}' has an invalid id`);
+      check(!slideIds.has(s.id), `duplicate slide id '${c.id}/${s.id}'`);
+      slideIds.add(s.id);
+      check(s.title.trim().length > 0, `slide '${c.id}/${s.id}' title is empty`);
+      if (s.frame) {
+        check(sources.get(s.frame.sourceId)?.kind === "recording", `slide '${c.id}/${s.id}' frame must come from a recording source`);
+        check(s.frame.at >= 0, `slide '${c.id}/${s.id}' frame time must be >= 0`);
+      }
+    }
   }
 
   if (issues.length) throw new CirError(issues);

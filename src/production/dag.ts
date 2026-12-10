@@ -6,14 +6,15 @@ import { validateCir, type ContentIR, type Scene } from "./cir.js";
  *
  *   source ──► transcript ──► captions(scene) ─┐
  *     │                                        ▼
- *     └──────────────────────────────► scene(scene, profile) ──► composition(profile)
+ *     ├──────────────────────────────► scene(scene, profile) ──► composition(profile)
+ *     └──► slide(carousel, slide) ──► carousel(carousel)      (only slides that show a frame read the source)
  *
  * Each node's key is a hash of (kind, renderer version, recipe, input keys).
  * Equal keys mean equal outputs, so an artifact stored under a key can be
  * reused by any CIR, version or profile that produces the same key.
  */
 
-export type NodeKind = "source" | "transcript" | "captions" | "scene" | "composition";
+export type NodeKind = "source" | "transcript" | "captions" | "scene" | "composition" | "slide" | "carousel";
 
 export interface DagNode {
   /** Readable, unique within one plan: e.g. "scene:intro@vertical". */
@@ -35,7 +36,8 @@ export interface Plan {
 }
 
 /** Version strings of the tools that produce each node kind. Bumping one invalidates that kind and its descendants. */
-export type RendererVersions = Record<Exclude<NodeKind, "source">, string>;
+export type RendererVersions = Record<"transcript" | "captions" | "scene" | "composition", string> &
+  Partial<Record<"slide" | "carousel", string>>;
 
 export function nodeKey(kind: NodeKind, rendererVersion: string, recipe: Record<string, unknown>, inputKeys: string[]): string {
   return sha256(canonicalJson({ kind, rendererVersion, recipe, inputs: inputKeys }));
@@ -56,7 +58,13 @@ export function buildPlan(input: ContentIR, versions: RendererVersions): Plan {
     const existing = byId.get(id);
     if (existing) return existing;
     const inputKeys = inputs.map((i) => byId.get(i)!.key);
-    const key = kind === "source" ? (recipe.sha256 as string) : nodeKey(kind, versions[kind], recipe, inputKeys);
+    let key: string;
+    if (kind === "source") key = recipe.sha256 as string;
+    else {
+      const version = versions[kind];
+      if (!version) throw new Error(`no renderer version for ${kind} nodes`);
+      key = nodeKey(kind, version, recipe, inputKeys);
+    }
     const node: DagNode = { id, kind, key, recipe, inputs };
     nodes.push(node);
     byId.set(id, node);
@@ -90,6 +98,22 @@ export function buildPlan(input: ContentIR, versions: RendererVersions): Plan {
       sceneNodes.push(add(`scene:${scene.id}@${profile.id}`, "scene", recipe, inputs).id);
     }
     add(`composition:${profile.id}`, "composition", { width: profile.width, height: profile.height, fps: profile.fps }, sceneNodes);
+  }
+
+  for (const carousel of cir.carousels ?? []) {
+    const slideNodes: string[] = [];
+    for (const slide of carousel.slides) {
+      const { id: _id, evidenceIds: _evidence, ...content } = slide;
+      const recipe = {
+        slide: content,
+        output: { width: carousel.width, height: carousel.height },
+        template: carousel.template,
+        designTokens: cir.designTokens,
+      };
+      const inputs = slide.frame ? [`source:${slide.frame.sourceId}`] : [];
+      slideNodes.push(add(`slide:${carousel.id}/${slide.id}`, "slide", recipe, inputs).id);
+    }
+    add(`carousel:${carousel.id}`, "carousel", { width: carousel.width, height: carousel.height }, slideNodes);
   }
 
   return { contentId: cir.contentId, version: cir.version, nodes };

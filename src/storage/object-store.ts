@@ -8,6 +8,16 @@ import { pathToFileURL } from "node:url";
 
 export interface StoredObject { url: string; sizeBytes: number }
 
+/** The only media types the pipeline stores, and the file extension each is stored under. */
+export const MEDIA_TYPES = { "video/mp4": "mp4", "image/png": "png" } as const;
+export type MediaType = keyof typeof MEDIA_TYPES;
+
+export function extensionFor(contentType: string): string {
+  const ext = MEDIA_TYPES[contentType as MediaType];
+  if (!ext) throw new Error(`unsupported media type: ${contentType}`);
+  return ext;
+}
+
 export interface ObjectStore {
   readonly name: string;
   put(key: string, filePath: string, contentType: string): Promise<StoredObject>;
@@ -17,8 +27,8 @@ export interface ObjectStore {
 export class FsObjectStore implements ObjectStore {
   readonly name = "fs";
   constructor(private readonly root: string) {}
-  async put(key: string, filePath: string): Promise<StoredObject> {
-    const dest = resolve(join(this.root, `${key}.mp4`));
+  async put(key: string, filePath: string, contentType: string): Promise<StoredObject> {
+    const dest = resolve(join(this.root, `${key}.${extensionFor(contentType)}`));
     await mkdir(this.root, { recursive: true });
     await copyFile(filePath, dest);
     return { url: pathToFileURL(dest).href, sizeBytes: (await stat(dest)).size };
@@ -37,7 +47,7 @@ export class VercelBlobStore implements ObjectStore {
     const grant = await fetch(new URL("/api/upload-token", this.consoleUrl), {
       method: "POST",
       headers: { authorization: `Bearer ${this.workerSecret}`, "content-type": "application/json" },
-      body: JSON.stringify({ key }),
+      body: JSON.stringify({ key, contentType }),
     });
     if (!grant.ok) throw new Error(`upload token refused: HTTP ${grant.status}`);
     const { pathname, clientToken } = (await grant.json()) as { pathname: string; clientToken: string };

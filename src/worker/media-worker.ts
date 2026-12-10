@@ -1,6 +1,6 @@
 /**
  * Media worker: claims a production job, runs the episode pipeline, stores the rendered
- * compositions durably and records where they are. Publishing still goes only through the
+ * videos and carousel slides durably and records where they are. Publishing still goes only through the
  * adapter it is given (DryRunAdapter in every entry point of this repository).
  */
 import { createHash } from "node:crypto";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Db } from "../lib/db.js";
 import { recordEvent } from "../lib/db.js";
 import type { PlatformAdapter } from "../distribution/adapter.js";
-import { runEpisode, type EpisodeReport } from "../pipeline/episode.js";
+import { runEpisode, type EpisodeReport, type OutputFile } from "../pipeline/episode.js";
 import { syntheticEpisode, syntheticRecording } from "../pipeline/synthetic.js";
 import type { ObjectStore } from "../storage/object-store.js";
 
@@ -68,8 +68,10 @@ export class MediaWorker {
       const rec = await this.recording(job.spec, dir);
       const stored: Record<string, string> = {};
       const report = await runEpisode(this.db, this.adapter, syntheticEpisode(rec, dir, job.spec), {
-        afterQc: async (compositions) => {
-          for (const [id, c] of Object.entries(compositions)) stored[id] = await this.persist(c.key, c.path);
+        afterQc: async (outputs) => {
+          for (const o of Object.values(outputs)) {
+            for (const f of o.files) stored[f.key] = await this.persist(f.key, f.path, f.contentType);
+          }
         },
       });
       await this.db.query(
@@ -114,14 +116,14 @@ export class MediaWorker {
   }
 
   /** Upload once per (artifact, store); content addressing makes a stored copy valid forever. */
-  private async persist(key: string, path: string): Promise<string> {
+  private async persist(key: string, path: string, contentType: OutputFile["contentType"]): Promise<string> {
     const known = await this.db.query<{ url: string }>("SELECT url FROM artifact_objects WHERE artifact_key = $1 AND store = $2", [key, this.store.name]);
     if (known.rows[0]) return known.rows[0].url;
-    const o = await this.store.put(key, path, "video/mp4");
+    const o = await this.store.put(key, path, contentType);
     await this.db.query(
-      `INSERT INTO artifact_objects (artifact_key, store, url, content_type, size_bytes) VALUES ($1, $2, $3, 'video/mp4', $4)
+      `INSERT INTO artifact_objects (artifact_key, store, url, content_type, size_bytes) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (artifact_key, store) DO NOTHING`,
-      [key, this.store.name, o.url, o.sizeBytes],
+      [key, this.store.name, o.url, contentType, o.sizeBytes],
     );
     return o.url;
   }
