@@ -4,7 +4,8 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 
 /** Bump when a check or threshold changes: stored QC results of older versions no longer count. */
-export const QC_VERSION = "media-qc/1";
+export const QC_VERSION = "media-qc/2";
+// media-qc/2: clip length limits, still-image format, carousel slide copy and slide count.
 
 export type Severity = "error" | "warning";
 
@@ -73,6 +74,45 @@ export async function checkFormat(path: string, exp: FormatExpectation): Promise
     err("format.duration", `${duration.toFixed(2)} s, expected ${exp.durationSeconds} ± ${tol} s`);
   }
   return report(f, { width: v?.width ?? null, height: v?.height ?? null, duration });
+}
+
+/** Length window of a clip; `actual` is the probed duration. */
+export function checkDurationLimit(actual: number, limits: { minSeconds?: number; maxSeconds?: number }): QcReport {
+  const f: Finding[] = [];
+  if (limits.minSeconds !== undefined && actual < limits.minSeconds) {
+    f.push({ check: "clip.too_short", severity: "error", message: `${actual.toFixed(2)} s, a clip needs at least ${limits.minSeconds} s` });
+  }
+  if (limits.maxSeconds !== undefined && actual > limits.maxSeconds) {
+    f.push({ check: "clip.too_long", severity: "error", message: `${actual.toFixed(2)} s, the limit is ${limits.maxSeconds} s` });
+  }
+  return report(f, {});
+}
+
+/** A carousel slide: PNG at exactly the carousel's size, so no platform rescales or crops it. */
+export async function checkImage(path: string, exp: { width: number; height: number }): Promise<QcReport> {
+  const { stdout } = await run("ffprobe", ["-v", "error", "-show_streams", "-of", "json", path]);
+  const v = (JSON.parse(stdout) as { streams: ProbeStream[] }).streams.find((s) => s.codec_type === "video");
+  const f: Finding[] = [];
+  if (!v) f.push({ check: "image.decode", severity: "error", message: "not a decodable image" });
+  else {
+    if (v.codec_name !== "png") f.push({ check: "image.codec", severity: "error", message: `image codec ${v.codec_name}, expected png` });
+    if (v.width !== exp.width || v.height !== exp.height) {
+      f.push({ check: "image.dimensions", severity: "error", message: `${v.width}x${v.height}, expected ${exp.width}x${exp.height}` });
+    }
+  }
+  return report(f, { width: v?.width ?? null, height: v?.height ?? null });
+}
+
+export interface SlideCopyRules { maxTitleChars: number; maxBodyChars: number }
+
+/** Copy that reads in a feed: a short title and a body a person reads in a few seconds. */
+export function checkSlideCopy(slide: { title: string; body?: string }, rules: SlideCopyRules): QcReport {
+  const f: Finding[] = [];
+  const t = slide.title.trim().length;
+  const b = (slide.body ?? "").trim().length;
+  if (t > rules.maxTitleChars) f.push({ check: "copy.title_too_long", severity: "error", message: `title has ${t} characters, maximum ${rules.maxTitleChars}` });
+  if (b > rules.maxBodyChars) f.push({ check: "copy.body_too_long", severity: "error", message: `body has ${b} characters, maximum ${rules.maxBodyChars}` });
+  return report(f, { titleChars: t, bodyChars: b });
 }
 
 // ---------------------------------------------------------------- signal (audio + picture)

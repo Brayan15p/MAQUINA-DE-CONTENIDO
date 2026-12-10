@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { DagNode } from "./dag.js";
 import type { Artifact, Renderer } from "./engine.js";
@@ -83,7 +83,7 @@ export class FfmpegRenderer implements Renderer {
 
   static async version(): Promise<string> {
     const { stdout } = await run("ffmpeg", ["-version"]);
-    return `ffmpeg-renderer/1 ${stdout.split("\n")[0]}`;
+    return `ffmpeg-renderer/2 ${stdout.split("\n")[0]}`;
   }
 
   async render(node: DagNode, inputs: Artifact[], out: string): Promise<void> {
@@ -102,6 +102,12 @@ export class FfmpegRenderer implements Renderer {
         return this.scene(node, inputs, out);
       case "composition":
         return this.compose(inputs, out);
+      case "slide":
+        return this.slide(node, inputs, out);
+      case "carousel":
+        // The carousel itself is a manifest: its slides, in order, by content address.
+        await writeFile(out, JSON.stringify({ format: "carousel", ...node.recipe, slides: inputs.map((a) => a.key) }));
+        return;
       default:
         throw new Error(`cannot render ${node.kind}`);
     }
@@ -145,7 +151,7 @@ export class FfmpegRenderer implements Renderer {
       // layout engine (Playwright/Remotion templates) replaces this in I08.
       const text = String(scene.text);
       const fontsize = Math.floor(Math.min(Math.min(w, h) / 9, (w * 0.88) / (text.length * 0.55)));
-      const vf = `drawtext=textfile='${textFile}'${font}:fontcolor=${tokens.foreground ?? "white"}:fontsize=${fontsize}:x=(w-text_w)/2:y=(h-text_h)/2`;
+      const vf = `drawtext=textfile='${textFile}'${font}:expansion=none:fontcolor=${tokens.foreground ?? "white"}:fontsize=${fontsize}:x=(w-text_w)/2:y=(h-text_h)/2`;
       try {
         await ffmpeg([
           "-f", "lavfi", "-i", `color=c=${bg}:s=${w}x${h}:r=${fps}:d=${d}`,
@@ -161,6 +167,47 @@ export class FfmpegRenderer implements Renderer {
     throw new Error(`scene type '${scene.type}' is not supported by the ffmpeg renderer yet`);
   }
 
+  /**
+   * One carousel slide as a PNG: optional still from the recording on top, then the title and
+   * body, word-wrapped and centred inside an 8% safe margin. Font size shrinks until the text
+   * fits its box; text that cannot fit at a readable size is left for media QC to reject.
+   */
+  private async slide(node: DagNode, inputs: Artifact[], out: string): Promise<void> {
+    const slide = node.recipe.slide as { title: string; body?: string; frame?: { at: number } };
+    const { width: w, height: h } = node.recipe.output as { width: number; height: number };
+    const tokens = (node.recipe.designTokens as { values: Record<string, string | number> }).values;
+    const bg = String(tokens.background ?? "black");
+    const fg = String(tokens.foreground ?? "white");
+    const font = tokens.fontFile ? `:fontfile='${tokens.fontFile}'` : "";
+    const layout = slideLayout(w, h, slide.title, slide.body ?? "", Boolean(slide.frame));
+
+    const files: string[] = [];
+    const draws: string[] = [];
+    for (const [i, line] of layout.lines.entries()) {
+      const f = `${out}.${i}.txt`;
+      await writeFile(f, line.text);
+      files.push(f);
+      draws.push(`drawtext=textfile='${f}'${font}:expansion=none:fontcolor=${fg}:fontsize=${line.size}:x=(w-text_w)/2:y=${line.y}`);
+    }
+    const canvas = ["-f", "lavfi", "-i", `color=c=${bg}:s=${w}x${h}:d=1`];
+    const png = ["-frames:v", "1", "-update", "1", "-c:v", "png", "-f", "image2", out];
+    try {
+      if (slide.frame) {
+        const { x, y, width: bw, height: bh } = layout.frameBox!;
+        const graph = [
+          `[1:v]scale=${bw}:${bh}:force_original_aspect_ratio=decrease,setsar=1[f]`,
+          `[0:v][f]overlay=x=${x}+(${bw}-overlay_w)/2:y=${y}+(${bh}-overlay_h)/2${draws.length ? "," + draws.join(",") : ""}[o]`,
+        ].join(";");
+        await ffmpeg([...canvas, "-ss", String(slide.frame.at), "-i", inputs[0]!.path, "-filter_complex", graph, "-map", "[o]", ...png]);
+      } else {
+        await ffmpeg([...canvas, "-vf", draws.join(",") || "null", ...png]);
+      }
+      await stat(out).catch(() => { throw new Error(`no frame at ${slide.frame?.at ?? 0} s`); });
+    } finally {
+      for (const f of files) await rm(f, { force: true });
+    }
+  }
+
   private async compose(inputs: Artifact[], out: string): Promise<void> {
     const list = `${out}.list`;
     await writeFile(list, inputs.map((a) => `file '${a.path}'`).join("\n"));
@@ -169,6 +216,58 @@ export class FfmpegRenderer implements Renderer {
     } finally {
       await rm(list, { force: true });
     }
+  }
+}
+
+/** Greedy word wrap at `max` characters; a single word longer than `max` stays on its own line. */
+export function wrap(text: string, max: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.trim().split(/\s+/).filter(Boolean)) {
+    if (line && line.length + 1 + word.length > max) {
+      lines.push(line);
+      line = word;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+export interface SlideLayout {
+  frameBox?: { x: number; y: number; width: number; height: number };
+  lines: Array<{ text: string; size: number; y: number }>;
+}
+
+/** Average advance of a glyph as a share of the font size, for sans faces like Inter/DejaVu. */
+const GLYPH_EM = 0.56;
+
+/** Pure layout of a slide; exported so tests can check it without rendering. */
+export function slideLayout(w: number, h: number, title: string, body: string, withFrame: boolean): SlideLayout {
+  const padX = Math.round(w * 0.08);
+  const padY = Math.round(h * 0.08);
+  const innerW = w - 2 * padX;
+  const frameH = withFrame ? Math.round(h * 0.42) : 0;
+  const gap = withFrame ? Math.round(h * 0.04) : 0;
+  const top = padY + frameH + gap;
+  const boxH = h - padY - top;
+  const minSize = Math.max(10, Math.round(Math.min(w, h) * 0.035));
+
+  let size = Math.round(Math.min(w, h) / 9);
+  for (;;) {
+    const bodySize = Math.max(minSize, Math.round(size * 0.55));
+    const t = wrap(title, Math.max(1, Math.floor(innerW / (size * GLYPH_EM))));
+    const b = body ? wrap(body, Math.max(1, Math.floor(innerW / (bodySize * GLYPH_EM)))) : [];
+    const tH = t.length * size * 1.25;
+    const bH = b.length ? Math.round(bodySize * 0.8) + b.length * bodySize * 1.35 : 0;
+    if (tH + bH <= boxH || size <= minSize) {
+      let y = top + Math.max(0, Math.round((boxH - tH - bH) / 2));
+      const lines: SlideLayout["lines"] = [];
+      for (const text of t) { lines.push({ text, size, y: Math.round(y) }); y += size * 1.25; }
+      if (b.length) y += Math.round(bodySize * 0.8);
+      for (const text of b) { lines.push({ text, size: bodySize, y: Math.round(y) }); y += bodySize * 1.35; }
+      return { ...(withFrame && { frameBox: { x: padX, y: padY, width: innerW, height: frameH } }), lines };
+    }
+    size -= 1;
   }
 }
 

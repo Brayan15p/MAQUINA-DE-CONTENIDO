@@ -21,7 +21,8 @@ error cuesta reputación (publicar algo no aprobado, publicar dos veces, gastar 
 | Ledger de evidencia y derechos, puerta de publicación | I04 | ✅ probado |
 | QC de medios como puerta de publicación | I08 | ✅ probado con muestra de defectos |
 | CI en cada PR | I12 | ✅ GitHub Actions |
-| Adaptadores reales, end-to-end, benchmarks | I02, I10, I13… | ⏳ pendiente |
+| End-to-end: 1 grabación → 1 post, 3 clips, 1 carrusel | I10 | ✅ (ADR 0007) |
+| Adaptadores reales, benchmarks | I02, I13… | ⏳ pendiente |
 
 Nada publica en redes reales. No hay adaptador real implementado.
 

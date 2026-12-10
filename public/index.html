@@ -46,6 +46,22 @@
   .login input { background: #0b0f17; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 10px 12px; font: inherit; }
   .login button, header button { background: #312e81; color: #e0e7ff; border: 0; border-radius: 8px; padding: 9px 14px; font: inherit; font-weight: 600; cursor: pointer; }
   header button { background: transparent; border: 1px solid var(--line); color: var(--muted); padding: 4px 10px; font-size: 12px; }
+  .episode { padding: 14px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 12px; }
+  .episode:last-child { border-bottom: 0; }
+  .episode-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .outputs { display: grid; grid-template-columns: minmax(220px, 1.2fr) minmax(320px, 2fr) minmax(280px, 2fr); gap: 12px; }
+  @media (max-width: 1100px) { .outputs { grid-template-columns: 1fr; } }
+  .out { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 8px; align-content: start; background: #0e1420; }
+  .out h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  .row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+  .clip { display: grid; gap: 4px; justify-items: start; }
+  .clip video { width: 104px; cursor: pointer; }
+  .clip .pill { font-size: 11px; padding: 2px 8px; }
+  .out.post video { width: 100%; max-width: 260px; }
+  .slides img { height: 120px; border-radius: 6px; border: 1px solid var(--line); background: #000; display: block; }
+  .ph { width: 96px; height: 120px; border: 1px dashed var(--line); border-radius: 6px; display: grid; place-items: center; color: #475569; font-size: 11px; text-align: center; }
+  .pubs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .finding { font-size: 12px; }
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #1e293b; color: var(--muted); margin-right: 4px; }
 </style>
 </head>
@@ -77,13 +93,18 @@
   </section>
 
   <section>
-    <h2>Publicaciones <small>una intención estable por cuenta y contenido</small></h2>
+    <h2>Salidas por episodio <small>1 grabación → 1 post, 3 clips verticales y 1 carrusel, cada uno con su QC</small></h2>
+    <div id="outputs"></div>
+  </section>
+
+  <section>
+    <h2>Publicaciones <small>una intención estable por cuenta, contenido y propósito</small></h2>
     <div id="posts"></div>
   </section>
 
   <div class="grid2">
     <section>
-      <h2>Control de calidad de medios <small>media-qc</small></h2>
+      <h2>Control de calidad de medios <small>videos, carruseles y slides</small></h2>
       <div id="qc"></div>
     </section>
     <section>
@@ -133,15 +154,20 @@ function render(d) {
       const s = r.stages[k]; const cls = !s ? "none" : s.ok ? "ok" : "bad";
       return `<span class="stage ${cls}">${!s ? "·" : s.ok ? "✓" : "✕"} ${label}</span>`; }).join("")}</div></td><td class="muted">${ago(r.last_at)}</td></tr>`));
 
-  document.getElementById("posts").innerHTML = table(["Video", "Cuenta", "Contenido", "Estado", "Detalle"], d.posts.map((p) => {
+  renderOutputs(d.outputs ?? []);
+
+  document.getElementById("posts").innerHTML = table(["Medio", "Cuenta", "Contenido", "Estado", "Detalle"], d.posts.map((p) => {
     const [label, cls] = p.status === "draft" && p.last_error ? ["Bloqueado", "bad"] : STATUS[p.status] ?? [p.status, "muted"];
     const flags = (p.flags ?? []).map((f) => `<span class="tag">${esc(f.replace("provenance.", ""))}</span>`).join("");
     const detail = p.status === "confirmed" ? `<code>${esc(p.external_id)}</code>` : p.last_error ? `<div class="reason">${esc(p.last_error)}</div>` : "";
-    const video = p.video_url ? `<video src="${esc(p.video_url)}" controls preload="metadata" playsinline></video>` : '<span class="muted">—</span>';
-    return `<tr><td>${video}</td><td>${esc(p.account_id)} <span class="muted">· ${esc(p.platform)}</span></td><td><code>${esc(p.content_id)}</code></td>
+    const video = !p.media_url ? '<span class="muted">—</span>'
+      : p.media_type === "image/png" ? `<img src="${esc(p.media_url)}" alt="Primera slide" style="width:96px;border-radius:6px;border:1px solid var(--line)">`
+      : `<video src="${esc(p.media_url)}" controls preload="metadata" playsinline></video>`;
+    const purpose = p.purpose && p.purpose !== "organic" ? ` <span class="tag">${esc(p.purpose)}</span>` : "";
+    return `<tr><td>${video}</td><td>${esc(p.account_id)} <span class="muted">· ${esc(p.platform)}</span>${purpose}</td><td><code>${esc(p.content_id)}</code></td>
       <td><span class="pill ${cls}">${label}</span></td><td>${flags}${detail}<div class="muted">${ago(p.updated_at)}</div></td></tr>`; }));
 
-  document.getElementById("qc").innerHTML = table(["Composición", "Resultado", "Hallazgos"], d.qc.map((q) => {
+  document.getElementById("qc").innerHTML = table(["Artefacto", "Resultado", "Hallazgos"], d.qc.map((q) => {
     const f = q.findings ?? [];
     return `<tr><td><code>${esc(q.artifact_key.slice(0, 12))}</code><div class="muted">${esc(q.qc_version)}</div></td>
       <td><span class="pill ${q.passed ? "ok" : "bad"}">${q.passed ? "Aprobado" : "Rechazado"}</span></td>
@@ -149,6 +175,59 @@ function render(d) {
 
   document.getElementById("events").innerHTML = table(["Evento", "Cuándo"], d.events.map((e) =>
     `<tr><td><code>${esc(e.type)}</code>${e.data?.contentId ? ` <span class="muted">${esc(e.data.contentId)}</span>` : ""}${e.data?.reason ? `<div class="reason">${esc(e.data.reason)}</div>` : ""}</td><td class="muted">${ago(e.at)}</td></tr>`));
+}
+
+const KIND = { post: "Post", clip: "Clips", carousel: "Carrusel" };
+const qcPill = (o) => `<span class="pill ${o.qc_passed ? "ok" : "bad"}" title="${esc(o.qc_version)}">${o.qc_passed ? "QC ok" : "QC rechazado"}</span>`;
+const pubs = (o, compact = false) => (o.publications ?? []).map((p) => {
+  let [label, cls] = p.status === "draft" && p.error ? ["Bloqueado", "bad"] : STATUS[p.status] ?? [p.status, "muted"];
+  const why = p.error ? ` — ${p.error}` : "";
+  if (compact) label = label.replace(" (dry-run)", "");
+  const who = compact ? "" : `${esc(p.account.replace("acct-", ""))}: `;
+  return `<span class="pill ${cls}" title="${esc(p.account)} · ${esc(p.purpose)} · ${esc(STATUS[p.status]?.[0] ?? p.status)}${esc(why)}">${who}${label}</span>`; }).join("");
+const blockReason = (o) => [...new Set((o.publications ?? []).filter((p) => p.status === "draft" && p.error).map((p) => p.error))]
+  .map((e) => `<div class="reason">${esc(e)}</div>`).join("");
+const errors = (o) => (o.findings ?? []).filter((f) => f.severity === "error")
+  .map((f) => `<div class="finding bad">${esc(f.check)} <span class="muted">${esc(f.message)}</span></div>`).join("");
+const videoOf = (o, controls = true) => !o.urls?.[0] ? `<div class="ph">sin copia<br>durable</div>`
+  : controls ? `<video src="${esc(o.urls[0])}" controls preload="metadata" playsinline></video>`
+  : `<video src="${esc(o.urls[0])}#t=0.5" preload="metadata" playsinline muted loop title="Clic para reproducir" onclick="this.paused ? this.play() : this.pause()"></video>`;
+
+function renderOutputs(rows) {
+  const el = document.getElementById("outputs");
+  if (!rows.length) { el.innerHTML = '<div class="empty">Sin datos todavía.</div>'; return; }
+  const episodes = new Map();
+  for (const o of rows) {
+    const k = `${o.content_id}@${o.content_version}`;
+    if (!episodes.has(k)) episodes.set(k, []);
+    episodes.get(k).push(o);
+  }
+  el.innerHTML = [...episodes.entries()].map(([k, outs]) => {
+    const [cid, v] = k.split("@");
+    const by = (kind) => outs.filter((o) => o.kind === kind);
+    const post = by("post"), clips = by("clip"), carousels = by("carousel");
+    const total = { post: post.length, clip: clips.length, carousel: carousels.length };
+    const complete = total.post >= 1 && total.clip === 3 && total.carousel >= 1;
+    const allQc = outs.every((o) => o.qc_passed);
+    const postHtml = post.map((o) => `${videoOf(o)}<div class="pubs">${qcPill(o)}${pubs(o)}</div>${errors(o)}${blockReason(o)}`).join("") || '<div class="muted">—</div>';
+    const clipsHtml = clips.length ? `<div class="row">${clips.map((o) =>
+      `<div class="clip">${videoOf(o, false)}<span class="muted" style="font-size:11px">${esc(o.output_id.replace("composition:", ""))}</span>${qcPill(o)}${pubs(o, true)}</div>`).join("")}</div>
+      ${clips.map(errors).join("")}${[...new Set(clips.map(blockReason))].join("")}` : '<div class="muted">—</div>';
+    const carHtml = carousels.map((o) => {
+      const imgs = Array.from({ length: o.media_count }, (_, i) => o.urls?.[i]
+        ? `<img src="${esc(o.urls[i])}" alt="Slide ${i + 1} de ${o.media_count}" loading="lazy">` : `<div class="ph">slide ${i + 1}</div>`).join("");
+      return `<div class="row slides">${imgs}</div><div class="pubs">${qcPill(o)}<span class="tag">${o.media_count} slides</span>${pubs(o)}</div>${errors(o)}${blockReason(o)}`;
+    }).join("") || '<div class="muted">—</div>';
+    return `<div class="episode">
+      <div class="episode-head"><code>${esc(cid)}</code><span class="muted">versión ${esc(v)}</span>
+        <span class="pill ${complete ? "ok" : "warn"}">${total.post} post · ${total.clip} clips · ${total.carousel} carrusel</span>
+        <span class="pill ${allQc ? "ok" : "bad"}">${allQc ? "Todo con QC aprobado" : "Hay salidas rechazadas por QC"}</span></div>
+      <div class="outputs">
+        <div class="out post"><h3>${KIND.post}</h3>${postHtml}</div>
+        <div class="out"><h3>${KIND.clip} <span>${clips[0]?.publications?.[0] ? esc(clips[0].publications[0].account.replace("acct-", "")) + " · " : ""}${total.clip}/3</span></h3>${clipsHtml}</div>
+        <div class="out"><h3>${KIND.carousel}</h3>${carHtml}</div>
+      </div></div>`;
+  }).join("");
 }
 
 const KEY = "content-os-console-key";
