@@ -25,6 +25,12 @@ export async function migrate(db: Db): Promise<string[]> {
   return applied;
 }
 
+/** Migrations on disk not yet applied. Workers run with least privilege: they check, never migrate. */
+export async function pendingMigrations(db: Db): Promise<string[]> {
+  const done = new Set((await db.query<{ name: string }>("SELECT name FROM schema_migrations")).rows.map((r) => r.name));
+  return (await readdir(MIGRATIONS_DIR)).filter((f) => f.endsWith(".sql") && !done.has(f)).sort();
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const db = createPool();
   migrate(db)

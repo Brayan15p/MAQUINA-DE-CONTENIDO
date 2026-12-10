@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Db } from "../lib/db.js";
 import type { DagNode, Plan } from "./dag.js";
@@ -65,6 +65,19 @@ export class ProductionEngine {
     return join(this.blobRoot, key.slice(0, 2), key);
   }
 
+  /** The hit's bytes at this engine's canonical path (copied there if they live elsewhere on disk), or undefined. */
+  private async localCopy(a: Artifact): Promise<Artifact | undefined> {
+    const canonical = this.blobPath(a.key);
+    const isFile = (p: string) => stat(p).then((s) => s.isFile(), () => false);
+    if (await isFile(canonical)) return { ...a, path: canonical };
+    if (a.path === canonical || !(await isFile(a.path))) return undefined;
+    await mkdir(join(this.blobRoot, a.key.slice(0, 2)), { recursive: true });
+    const tmp = `${canonical}.${randomUUID()}.tmp`;
+    await copyFile(a.path, tmp);
+    await rename(tmp, canonical);
+    return { ...a, path: canonical };
+  }
+
   async run(plan: Plan): Promise<RunReport> {
     const report: RunReport = { executed: [], cached: [], outputs: {} };
     const byId = new Map<string, Artifact>();
@@ -79,11 +92,16 @@ export class ProductionEngine {
         continue;
       }
 
+      // A hit only counts if its bytes are on this machine: the store's metadata is shared by
+      // every worker, the blob directory is not (an ephemeral worker starts with none).
       const hit = await this.store.get(node.key);
       if (hit) {
-        byId.set(node.id, hit);
-        report.cached.push(node.id);
-        continue;
+        const local = await this.localCopy(hit);
+        if (local) {
+          byId.set(node.id, local);
+          report.cached.push(node.id);
+          continue;
+        }
       }
 
       const inputs = node.inputs.map((id) => byId.get(id)!);
@@ -97,7 +115,7 @@ export class ProductionEngine {
         await rm(tmp, { force: true });
         throw new Error(`${node.id}: ${(err as Error).message}`, { cause: err });
       }
-      const artifact = await this.store.put({
+      const artifact = hit ? { ...hit, path: finalPath, sizeBytes: (await stat(finalPath)).size, bytesSha256: await fileSha256(finalPath) } : await this.store.put({
         key: node.key,
         kind: node.kind,
         path: finalPath,
